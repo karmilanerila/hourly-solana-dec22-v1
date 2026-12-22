@@ -99,6 +99,30 @@ def trailing(values, bars):
     return values[-1] / values[-1 - bars] - 1.0
 
 
+def sell_order(symbol, qty):
+    return {
+        "side": "sell",
+        "symbol": symbol,
+        "qty": qty,
+        "max_slippage_bps": SLIPPAGE_BPS,
+    }
+
+
+def buy_order(symbol, notional):
+    return {
+        "side": "buy",
+        "symbol": symbol,
+        "notional_quote_units": notional,
+        "max_slippage_bps": SLIPPAGE_BPS,
+    }
+
+
+def position_gain(entry_price, values):
+    if not values or entry_price <= 0:
+        return 0.0
+    return values[-1] / entry_price - 1.0
+
+
 def exit_due(kind, held, gain, values):
     if kind == "probe":
         return held >= PROBE_HOLD
@@ -136,14 +160,9 @@ def on_batch(state, batch):
         if not values:
             continue
         entry = entries.get(sym, {"bar": traded, "px": values[-1], "kind": "dip"})
-        gain = values[-1] / entry["px"] - 1.0 if entry["px"] else 0.0
+        gain = position_gain(entry["px"], values)
         if exit_due(entry["kind"], traded - entry["bar"], gain, values):
-            orders.append({
-                "side": "sell",
-                "symbol": sym,
-                "qty": state.positions[sym].qty,
-                "max_slippage_bps": SLIPPAGE_BPS,
-            })
+            orders.append(sell_order(sym, state.positions[sym].qty))
             exiting.add(sym)
 
     held = [s for s in state.positions if s not in exiting]
@@ -156,12 +175,7 @@ def on_batch(state, batch):
         notional = min(int(equity * weight), state.weight_room(sym), int(cash_left * 0.99))
         if notional < MIN_NOTIONAL:
             return False
-        orders.append({
-            "side": "buy",
-            "symbol": sym,
-            "notional_quote_units": notional,
-            "max_slippage_bps": SLIPPAGE_BPS,
-        })
+        orders.append(buy_order(sym, notional))
         entries[sym] = {"bar": traded, "px": history[sym][-1], "kind": kind}
         cash_left -= notional
         free_slots -= 1
